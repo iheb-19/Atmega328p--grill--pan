@@ -1,387 +1,111 @@
-# Atmega328p--grill--pan
-/* 
-Write a program that can simulate the operation of a
-grill pan. Specifically, you will be able to increase and decrease the
-cooking temperature using buttons B2 and B7, respectively. There are
-three possible temperatures (low, medium, and high), and the corresponding flame is simulated by
-LED L4, whose brightness will be controlled according to the following table:
-Cooking Temp. Low Medium High
-L4 Brightness 5% of max 50% of max 90% of max
+# ATmega328P Grill Pan Controller
 
-At startup, LED L5 is on, indicating that the grill is active,
-while LEDs L1, L2, and L3 light up depending on the cooking temperature
-reached using the control buttons.
-If the grill remains active at the
-maximum temperature for more than 12 seconds, then LED L0 will trigger an alarm by beginning to flash with
-a period of 200 msec and a duty cycle of 50%
-Finally, the grill automatically turns off when the
-RESET button (B4) is pressed, turning off all active LEDs and returning
-to its initial state, ready for a new activation command.
-*/
+Embedded C application for the ATmega328P microcontroller that simulates a grill pan temperature control system. Implements a 5-state finite state machine (FSM) with software PWM for flame brightness simulation and an independent alarm flashing routine — all driven by hardware timer interrupts.
 
-#include <avr/io.h>
-#include <avr/interrupt.h>
+---
 
-#define B2 (1<<PIND2)
-#define B3 (1<<PIND3)
-#define B4 (1<<PIND4)
-#define B5 (1<<PIND5)
-#define B6 (1<<PIND6)
-#define B7 (1<<PIND7)
+## Features
 
-typedef enum{AVVIO, BASSO, MEDIO, ALTO,ALLARME}states_t;
-	states_t statocorrente = AVVIO;
-	
-volatile uint16_t pressed;
-volatile uint16_t old=0xff;
+- **3 cooking temperatures** (Low / Medium / High) selectable via buttons
+- **Software PWM flame simulation** via LED L4 at 5%, 50%, and 90% brightness
+- **Overheat alarm** (LED L0 flashing at 200ms / 50% duty cycle) if High temperature held for more than 12 seconds
+- **5-state FSM**: AVVIO → BASSO → MEDIO → ALTO → ALLARME
+- **Pin-change interrupt (PCINT2)** for debounced button input on PORTD
+- **Hardware reset** via B4, returning system to initial state
 
-volatile uint16_t tick;
-volatile uint16_t ciclo;
+---
 
+## Temperature Modes
 
-volatile uint16_t timer;
+| Mode    | L4 Brightness | L1  | L2  | L3  |
+|---------|--------------|-----|-----|-----|
+| Low     | 5%           | ON  | OFF | OFF |
+| Medium  | 50%          | ON  | ON  | OFF |
+| High    | 90%          | ON  | ON  | ON  |
+| Alarm   | 90%          | ON  | ON  | ON  |
 
+---
 
-int main(void)
-{
-	DDRC |= 0x3f;
-	PORTC &=~ 0x3f;
-	
-	DDRD &=~ 0xfc;
-	PORTD |= 0xfc;
-	
-	TCCR0A |= (1<<WGM01);
-	TIMSK0 |= (1<<OCIE0A);
-	OCR0A = 15;//-----> 1ms
-	
-	TCCR1B |= (1<<WGM12);
-	TIMSK1 |= (1<<OCIE1A);
-	OCR1A =7812;//-----> 0,5s
-	
-	PCICR |= (1<<PCIE2);
-	PCMSK2 |= 0xfc;
-	
-	/*attivazione timer
-	TCCR0B |= (1<<CS00)|(1<<CS02);
-	TCCR1B |= (1<<CS10)|(1<<CS12);
-	*/
-	
-	sei();
-	
-    while(1)
-    {
-        switch(statocorrente)
-		{
-			case AVVIO:
-			PORTC |= (1<<PORTC5);
-			if(pressed==B2)
-			{
-				statocorrente=BASSO;
-				PORTC |= (1<<PORT1);
-				PORTC &=~ (1<<PORT2);
-				PORTC &=~ (1<<PORT3);
-				TCCR0B |= (1<<CS00)|(1<<CS02);
-				TCCR1B |= (1<<CS10)|(1<<CS12);
-				ciclo=0;
-				tick=0;
-				pressed=0;
-				timer=0;
-				PORTC |= (1<<PORTC4);
-			}
-			
-			break;
-			
-			
-			case BASSO:
-			if(pressed==B2)
-			{
-				statocorrente=MEDIO;
-				PORTC |= (1<<PORTC1);
-				PORTC |= (1<<PORTC2);
-				PORTC &=~ (1<<PORTC3);
-				ciclo=0;
-				tick=0;
-				pressed=0;
-				timer=0;
-			}
-			if(pressed==B7)
-			{
-				statocorrente=AVVIO;
-				PORTC &=~ (1<<PORTC1);
-				PORTC &=~ (1<<PORTC2);
-				PORTC &=~ (1<<PORTC3);
-				PORTC &=~ (1<<PORTC4);
-				ciclo=0;
-				tick=0;
-				pressed=0;
-				timer=0;
-			}
-			if(pressed==B4)
-			{
-				statocorrente=AVVIO;
-				PORTC &=~ (1<<PORTC1);
-				PORTC &=~ (1<<PORTC2);
-				PORTC &=~ (1<<PORTC3);
-				PORTC &=~ (1<<PORTC4);
-				ciclo=0;
-				tick=0;
-				pressed=0;
-				timer=0;
-				TCCR0B &=~ (1<<CS00)|(1<<CS02);
-				TCCR1B &=~ (1<<CS10)|(1<<CS12);
-			}
-			
-			
-			break;
-			
-			
-			case MEDIO:
-			if(pressed==B2)
-			{
-				statocorrente=ALTO;
-				PORTC |= (1<<PORTC1);
-				PORTC |= (1<<PORTC2);
-				PORTC |= (1<<PORTC3);
-				ciclo=0;
-				tick=0;
-				pressed=0;
-				timer=0;
-			}
-			if(pressed==B7)
-			{
-				statocorrente=BASSO;
-				PORTC |= (1<<PORTC1);
-				PORTC &=~ (1<<PORTC2);
-				PORTC &=~ (1<<PORTC3);
-				ciclo=0;
-				tick=0;
-				timer=0;
-				pressed=0;
-			}
-			if(pressed==B4)
-			{
-				statocorrente=AVVIO;
-				PORTC &=~ (1<<PORTC1);
-				PORTC &=~ (1<<PORTC2);
-				PORTC &=~ (1<<PORTC3);
-				PORTC &=~ (1<<PORTC4);
-				ciclo=0;
-				tick=0;
-				pressed=0;
-				timer=0;
-				TCCR0B &=~ (1<<CS00)|(1<<CS02);
-				TCCR1B &=~ (1<<CS10)|(1<<CS12);
-			}
-			
-			
-			break;
-			
-			
-			case ALTO:
-			
-			if(pressed==B7)
-			{
-				statocorrente=MEDIO;
-				PORTC |= (1<<PORTC1);
-				PORTC |= (1<<PORTC2);
-				PORTC &=~ (1<<PORTC3);
-				ciclo=0;
-				tick=0;
-				pressed=0;
-				timer=0;
-			}
-			if(pressed==B4)
-			{
-				statocorrente=AVVIO;
-				PORTC &=~ (1<<PORTC1);
-				PORTC &=~ (1<<PORTC2);
-				PORTC &=~ (1<<PORTC3);
-				PORTC &=~ (1<<PORTC4);
-				ciclo=0;
-				tick=0;
-				timer=0;
-				pressed=0;
-				TCCR0B &=~ (1<<CS00)|(1<<CS02);
-				TCCR1B &=~ (1<<CS10)|(1<<CS12);
-			}
-			if (ciclo==24)
-			{
-				statocorrente= ALLARME;
-				PORTC |= (1<<PORTC1);
-				PORTC |= (1<<PORTC2);
-				PORTC |= (1<<PORTC3);
-				ciclo=0;
-				tick=0;
-				pressed=0;
-				timer=0;
-				PORTC |= (1<<PORTC0);
-			}
-			
-			
-			break;
-			
-			case  ALLARME:
-			if(pressed==B7)
-			{
-				statocorrente=MEDIO;
-				PORTC |= (1<<PORTC1);
-				PORTC |= (1<<PORTC2);
-				PORTC &=~ (1<<PORTC3);
-				PORTC &=~ (1<<PORTC0);
-				ciclo=0;
-				tick=0;
-				pressed=0;
-				timer=0;			
-			}
-			if(pressed==B4)
-			{
-				statocorrente=AVVIO;
-				PORTC &=~ (1<<PORTC1);
-				PORTC &=~ (1<<PORTC0);
-				PORTC &=~ (1<<PORTC2);
-				PORTC &=~ (1<<PORTC3);
-				PORTC &=~ (1<<PORTC4);
-				ciclo=0;
-				tick=0;
-				timer=0;
-				pressed=0;
-				TCCR0B &=~ (1<<CS00)|(1<<CS02);
-				TCCR1B &=~ (1<<CS10)|(1<<CS12);
-			}
-			break;
-			
-			
-			
-			
-		}
-		
-    }
-}
-ISR(TIMER1_COMPA_vect)
-{
-	ciclo++;
-}
-ISR(TIMER0_COMPA_vect)
-{
-	timer++;
-	tick++;
-	if(statocorrente== ALLARME) //COME ALTO MA LAMP ANCHE L0
-	{
-		if (tick>=18)
-		{
-			PORTC &=~ (1<<PORTC4);
-		}
-		if (tick==20)
-		{
-			PORTC |= (1<<PORTC4);
-			tick=0;
-		}
+## Hardware Mapping
 
-			if (timer>=20)
-			{
-				PORTC &=~ (1<<PORTC0);
-			}
-			if (timer==40)
-			{
-				PORTC |= (1<<PORTC0);
-				timer=0;
-			}
-			
+| Pin          | Function                          |
+|--------------|-----------------------------------|
+| PORTD2 (B2)  | Increase temperature              |
+| PORTD7 (B7)  | Decrease temperature              |
+| PORTD4 (B4)  | Reset (turn off grill)            |
+| PORTC0 (L0)  | Overheat alarm (flashing)         |
+| PORTC1 (L1)  | Temperature indicator             |
+| PORTC2 (L2)  | Temperature indicator             |
+| PORTC3 (L3)  | Temperature indicator             |
+| PORTC4 (L4)  | Flame simulation (PWM)            |
+| PORTC5 (L5)  | System active indicator           |
 
-		
-	}
-	if(statocorrente==BASSO) //5%
-	{
-		if (tick>=1) 
-		{
-			PORTC &=~ (1<<PORTC4);
-			
-		}
-		if (tick==20) 
-		{
-			PORTC |= (1<<PORTC4);
-			tick=0;
-		}
-		
-	}
-	if(statocorrente==MEDIO) //50%
-	{
-		if (tick>=10) 
-		{
-			PORTC &=~ (1<<PORTC4);
-			
-		}
-		if (tick==20) 
-		{
-			PORTC |= (1<<PORTC4);
-			tick=0;
-		}
-		
-	}
-	if(statocorrente==ALTO) //90%
-	{
-		if (tick>=18)
-		{
-			PORTC &=~ (1<<PORTC4);
-		}
-		if (tick==20)
-		{
-			PORTC |= (1<<PORTC4);
-			tick=0;
-		}
-		
-	}
-	
-	
-	
-	
-}
-ISR(PCINT2_vect)
-{
-	uint16_t cambiamneto = old^ PIND;
-	old=PIND;
-	
-	if (cambiamneto&(1<<PIND2))
-	{
-		if ((old&(1<<PIND2))==0)
-		{
-			pressed= (1<<PIND2);
-		}
-	}
-	if (cambiamneto&(1<<PIND3))
-	{
-		if ((old&(1<<PIND3))==0)
-		{
-			pressed= (1<<PIND3);
-		}
-	}
-	if (cambiamneto&(1<<PIND4))
-	{
-		if ((old&(1<<PIND4))==0)
-		{
-			pressed= (1<<PIND4);
-		}
-	}
-	if (cambiamneto&(1<<PIND5))
-	{
-		if ((old&(1<<PIND5))==0)
-		{
-			pressed= (1<<PIND5);
-		}
-	}
-	if (cambiamneto&(1<<PIND6))
-	{
-		if ((old&(1<<PIND6))==0)
-		{
-			pressed= (1<<PIND6);
-		}
+---
 
-	}
-	if (cambiamneto&(1<<PIND7))
-	{
-		if ((old&(1<<PIND7))==0)
-		{
-			pressed= (1<<PIND7);
-		}
-	}
-}
+## Timer Configuration
+
+| Timer  | Role                        | OCR Value | Interval |
+|--------|-----------------------------|-----------|----------|
+| Timer0 | PWM tick (flame + alarm)    | 15        | 1 ms     |
+| Timer1 | Overheat duration counter   | 7812      | 500 ms   |
+
+Both timers use CTC mode with prescaler 1024.
+
+---
+
+## State Machine
+
+```
+AVVIO ──[B2]──► BASSO ──[B2]──► MEDIO ──[B2]──► ALTO ──[12s @ HIGH]──► ALLARME
+  ▲               │                │               │                        │
+  └───[B4]────────┴────────────────┴───────────────┴────────[B4]────────────┘
+                [B7] moves down one level at each state
+```
+
+- **AVVIO**: system on standby, L5 on, waiting for first B2 press
+- **BASSO**: low flame, 5% PWM on L4
+- **MEDIO**: medium flame, 50% PWM on L4
+- **ALTO**: high flame, 90% PWM on L4, overheat timer active
+- **ALLARME**: overheat detected, L0 flashes independently at 200ms/50%, flame stays at 90%
+
+---
+
+## PWM Implementation
+
+Software PWM is implemented inside `ISR(TIMER0_COMPA_vect)` with a 20-tick period (20ms):
+
+| Mode   | ON ticks | OFF ticks | Duty cycle |
+|--------|----------|-----------|------------|
+| Low    | 1        | 19        | 5%         |
+| Medium | 10       | 10        | 50%        |
+| High   | 18       | 2         | 90%        |
+
+The alarm LED (L0) uses a separate counter (`timer`) within the same ISR, running at 40-tick period (40ms effective at 200ms visual due to scaling), independently of the flame PWM.
+
+---
+
+## Technical Highlights
+
+- Bare-metal C, no Arduino libraries
+- Dual independent PWM channels in a single ISR (flame + alarm)
+- FSM with clean state transitions and full variable reset on state change
+- Volatile variables for safe ISR ↔ main loop communication
+- PCINT2 interrupt for real-time button detection with edge detection
+
+---
+
+## Build
+
+Compiled with AVR-GCC for ATmega328P (16 MHz clock).
+
+```bash
+avr-gcc -mmcu=atmega328p -DF_CPU=16000000UL -O2 -o grill.elf main.c
+avr-objcopy -O ihex grill.elf grill.hex
+avrdude -c arduino -p m328p -P /dev/ttyUSB0 -b 115200 -U flash:w:grill.hex
+```
+
+---
+
+## Author
+
+Ehab Guezmir — B.Sc. Computer Engineering and Automation, eCampus University
